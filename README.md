@@ -1,34 +1,52 @@
-﻿# Plagiarism â€” Layer 2 (Python) service
+﻿# Plagiarism — Layer 2 (Python) service
 
 Semantic / paraphrase-detection microservice (FastAPI). It embeds document text into
-vectors, stores them, and answers "what past documents does this thesis resemble in
-meaning?". Verbatim (copy-paste) detection and the corpus of record live in the NestJS
-app â€” see [`docs/nestjs-integration-guide.md`](docs/nestjs-integration-guide.md).
+vectors, stores them in Postgres (pgvector), and answers "what past documents does this
+thesis resemble in meaning?". Verbatim copy-paste detection and the corpus of record
+live in the NestJS app.
 
-Current state and roadmap: see [`PROGRESS.md`](PROGRESS.md).
+- **Integration contract (for NestJS):** [docs/nestjs-integration-guide.md](docs/nestjs-integration-guide.md)
+- **Plain-language overview with diagrams:** [docs/how-fastapi-works.html](docs/how-fastapi-works.html)
+- **Status / roadmap:** [PROGRESS.md](PROGRESS.md)
 
-## Quick start (Windows / PowerShell)
+## Setup
 
-```powershell
-# from backend/
-.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+```bash
+# 1. virtualenv
+python -m venv .venv
+#   Windows:       .venv\Scripts\activate
+#   macOS / Linux: source .venv/bin/activate
+
+# 2. install
+pip install -r requirements.txt
+
+# 3. configure: copy the example and fill in your Postgres (Neon) URL
+cp .env.example .env          # Windows: copy .env.example .env
+#   edit .env -> set DATABASE_URL=...  (and API_KEY if you want auth)
+
+# 4. run
+uvicorn app.main:app --reload --port 8000
 ```
 
-Open http://127.0.0.1:8000/docs for the interactive API, or run the offline check:
+Then open:
+- http://127.0.0.1:8000/view — dashboard (add documents, run checks)
+- http://127.0.0.1:8000/docs — interactive API docs
 
-```powershell
-.venv\Scripts\python.exe scripts\smoke_test.py
-```
-
-> Runs with a **fake embedder** and **in-memory store** by default â€” no AI model, no
-> database. Flip `EMBEDDER_BACKEND` / `STORE_BACKEND` (see `.env.example`) to go real.
+The first `/check` loads the model into memory (a few seconds); fast afterward.
 
 ## Endpoints
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/health` | model, dim, documents indexed |
-| POST | `/v1/documents` | index one document `{id, lang?, text}` |
-| DELETE | `/v1/documents/{id}` | remove a document |
-| POST | `/v1/check` | paraphrase matches for `{text, threshold?, exclude_id?, top_k?}` |
+| Method + path | Purpose |
+|---|---|
+| `GET /health` | model, dimension, #docs |
+| `POST /v1/documents` | index a document `{id, lang?, text}` |
+| `GET /v1/documents` | list indexed documents |
+| `DELETE /v1/documents/{id}` | remove a document |
+| `POST /v1/check` | paraphrase matches for `{text, threshold?, exclude_id?, top_k?}` |
+| `GET /view` | HTML dashboard |
 
+## Notes
+
+- Both this service and NestJS connect to the **same** Postgres DB (shared by document id).
+- Set `EMBEDDER_BACKEND=fake` in `.env` to run without downloading the model (wiring tests only).
+- Quick demo host: open `host_on_colab.ipynb` in Google Colab.

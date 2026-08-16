@@ -1,13 +1,12 @@
-# --- Core API (installed) ---
+﻿# --- Core API ---
 fastapi==0.141.1
 uvicorn[standard]==0.52.1
 pydantic-settings==2.14.2
 httpx==0.28.1            # HTTP client + powers fastapi TestClient
 
-# --- Vector store: Postgres + pgvector (installed) ---
+# --- Vector store: Postgres + pgvector ---
 psycopg[binary]>=3.2
 psycopg-pool>=3.2
 
-# --- Future: real embedding model (NOT installed yet — see PROGRESS.md §"Model") ---
-# sentence-transformers>=3.0
-# torch                  # heavy (~hundreds of MB); verify a Python 3.13 wheel exists first
+# --- Embedding model (pulls torch; heavy ~GB). Set EMBEDDER_BACKEND=fake to skip. ---
+sentence-transformers>=3.0
