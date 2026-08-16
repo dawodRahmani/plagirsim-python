@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the FastAPI (Layer 2) Service Works</title>
+<style>
+  :root{
+    --bg:#f7f9fc; --ink:#1e293b; --muted:#64748b; --line:#e2e8f0; --card:#ffffff;
+    --blue:#2563eb; --blue-bg:#eff6ff; --green:#16a34a; --green-bg:#f0fdf4;
+    --amber:#d97706; --amber-bg:#fffbeb; --purple:#7c3aed; --purple-bg:#f5f3ff;
+    --slate:#475569;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:'Segoe UI',system-ui,-apple-system,sans-serif;line-height:1.6;}
+  .wrap{max-width:920px;margin:0 auto;padding:32px 20px 80px;}
+  h1{font-size:30px;margin:0 0 6px;}
+  h2{font-size:22px;margin:44px 0 8px;padding-top:14px;border-top:2px solid var(--line);}
+  h3{font-size:17px;margin:22px 0 6px;color:var(--slate);}
+  p{margin:8px 0;}
+  .lead{font-size:17px;color:var(--muted);margin-bottom:8px;}
+  code{background:#eef2f7;padding:1px 6px;border-radius:5px;font-size:0.9em;
+    font-family:'Consolas',monospace;}
+  .muted{color:var(--muted);}
+  .tag{display:inline-block;font-size:12px;font-weight:700;padding:2px 10px;border-radius:999px;}
+  .tag.blue{background:var(--blue-bg);color:var(--blue);}
+  .tag.green{background:var(--green-bg);color:var(--green);}
+  .tag.purple{background:var(--purple-bg);color:var(--purple);}
+
+  .toc{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 22px;margin:22px 0;}
+  .toc ol{margin:6px 0;padding-inline-start:20px;}
+  .toc a{color:var(--blue);text-decoration:none;}
+  .toc a:hover{text-decoration:underline;}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:14px 0;}
+  .callout{border-inline-start:4px solid var(--amber);background:var(--amber-bg);
+    border-radius:8px;padding:12px 16px;margin:14px 0;}
+  .callout.blue{border-color:var(--blue);background:var(--blue-bg);}
+  .callout.green{border-color:var(--green);background:var(--green-bg);}
+
+  /* flow diagrams */
+  .flow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:16px 0;}
+  .step{flex:1 1 130px;min-width:120px;background:var(--blue-bg);border:1px solid #bfdbfe;
+    border-radius:10px;padding:12px;text-align:center;}
+  .step .n{font-size:11px;font-weight:700;color:var(--blue);text-transform:uppercase;letter-spacing:.04em;}
+  .step .t{font-weight:600;margin-top:2px;}
+  .step .d{font-size:12px;color:var(--muted);margin-top:4px;}
+  .arrow{color:var(--muted);font-size:22px;font-weight:700;flex:0 0 auto;}
+  .green .step{background:var(--green-bg);border-color:#bbf7d0;}
+  .green .step .n{color:var(--green);}
+
+  /* boxes for architecture */
+  .arch{display:flex;flex-wrap:wrap;gap:14px;margin:16px 0;align-items:stretch;}
+  .box{flex:1 1 240px;border-radius:12px;padding:16px;border:2px solid;}
+  .box.nest{border-color:#bfdbfe;background:var(--blue-bg);}
+  .box.py{border-color:#ddd6fe;background:var(--purple-bg);}
+  .box.db{border-color:#bbf7d0;background:var(--green-bg);}
+  .box h4{margin:0 0 6px;font-size:15px;}
+  .box ul{margin:6px 0;padding-inline-start:18px;font-size:13px;color:var(--slate);}
+
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.5px;}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top;}
+  th{background:#f1f5f9;font-weight:600;}
+  td code{white-space:nowrap;}
+  .scroll{overflow-x:auto;}
+
+  .rtl{direction:rtl;font-family:Tahoma,sans-serif;}
+  .pill{font-family:Consolas,monospace;font-size:12px;background:#0f172a;color:#e2e8f0;
+    padding:2px 8px;border-radius:6px;}
+  .center{text-align:center;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>How the FastAPI Service Works</h1>
+  <p class="lead">The Python “Layer 2” engine of the plagiarism system — explained simply, with diagrams.</p>
+  <p class="muted">This service catches <strong>reworded / paraphrased</strong> copying (meaning-based).
+  Exact copy-paste is caught separately by the NestJS side (Layer 1).</p>
+
+  <div class="toc">
+    <strong>Contents</strong>
+    <ol>
+      <li><a href="#big">The big picture</a></li>
+      <li><a href="#who">Who does what</a></li>
+      <li><a href="#add">Adding a thesis (indexing)</a></li>
+      <li><a href="#check">Checking a thesis</a></li>
+      <li><a href="#chunk">What “chunk” and “embed” mean</a></li>
+      <li><a href="#db">What’s stored in the database</a></li>
+      <li><a href="#match">How a match is found (threshold)</a></li>
+      <li><a href="#api">The endpoints</a></li>
+      <li><a href="#dash">The dashboard</a></li>
+      <li><a href="#knobs">Settings you can tune</a></li>
+    </ol>
+  </div>
+
+  <!-- 1 -->
+  <h2 id="big">1 · The big picture</h2>
+  <p>There are <strong>two kinds of cheating</strong>, so the system has <strong>two detectors</strong>:</p>
+  <div class="arch">
+    <div class="box nest">
+      <h4>Layer 1 — Copy‑paste <span class="tag blue">NestJS</span></h4>
+      <p style="font-size:13px;margin:0;">Finds text copied word‑for‑word (even with small edits) using <em>fingerprints</em>.</p>
+    </div>
+    <div class="box py">
+      <h4>Layer 2 — Paraphrase <span class="tag purple">Python (this service)</span></h4>
+      <p style="font-size:13px;margin:0;">Finds text that was <em>reworded</em> — same meaning, different words — using an AI model.</p>
+    </div>
+  </div>
+  <div class="callout">
+    <strong>The key idea:</strong> the AI turns every sentence into a “meaning fingerprint” (a list of numbers).
+    Two passages that <em>mean</em> the same thing get similar numbers — even if the words are totally different.
+  </div>
+
+  <!-- 2 -->
+  <h2 id="who">2 · Who does what</h2>
+  <div class="arch">
+    <div class="box nest">
+      <h4>NestJS <span class="tag blue">the main app</span></h4>
+      <ul>
+        <li>Takes the thesis from the user</li>
+        <li>Owns all documents (the “library”)</li>
+        <li>Does Layer‑1 copy‑paste detection</li>
+        <li>Builds the final report</li>
+      </ul>
+    </div>
+    <div class="box py">
+      <h4>Python / FastAPI <span class="tag purple">this service</span></h4>
+      <ul>
+        <li>Runs the AI model</li>
+        <li>Owns the “meaning” index (vectors)</li>
+        <li>Answers: “what past docs does this resemble?”</li>
+      </ul>
+    </div>
+    <div class="box db">
+      <h4>Neon (Postgres) <span class="tag green">shared database</span></h4>
+      <ul>
+        <li>One cloud database both connect to</li>
+        <li>Python owns the <code>embeddings</code> table</li>
+        <li>NestJS owns its own tables</li>
+      </ul>
+    </div>
+  </div>
+  <p class="muted">They talk over simple web requests (HTTP/JSON). NestJS says “index this” or “check this”, and Python replies.</p>
+
+  <!-- 3 -->
+  <h2 id="add">3 · Adding a thesis (indexing)</h2>
+  <p>NestJS sends the raw text <em>once</em>. The service does everything else <strong>automatically</strong>:</p>
+  <div class="flow">
+    <div class="step"><div class="n">Input</div><div class="t">Thesis text</div><div class="d">POST /v1/documents</div></div>
+    <div class="arrow">→</div>
+    <div class="step"><div class="n">Step 1</div><div class="t">Chunk</div><div class="d">split into ~3‑sentence pieces</div></div>
+    <div class="arrow">→</div>
+    <div class="step"><div class="n">Step 2</div><div class="t">Embed</div><div class="d">each chunk → a vector</div></div>
+    <div class="arrow">→</div>
+    <div class="step"><div class="n">Step 3</div><div class="t">Store</div><div class="d">save rows in Neon</div></div>
+  </div>
+  <p class="muted">You never chunk or embed anything yourself — you send whole text, the service splits and stores it.</p>
+
+  <!-- 4 -->
+  <h2 id="check">4 · Checking a thesis</h2>
+  <p>Same start, but instead of storing, it <em>searches</em>:</p>
+  <div class="flow green">
+    <div class="step"><div class="n">Input</div><div class="t">Thesis text</div><div class="d">POST /v1/check</div></div>
+    <div class="arrow">→</div>
+    <div class="step"><div class="n">Step 1</div><div class="t">Chunk + Embed</div><div class="d">turn it into vectors</div></div>
+    <div class="arrow">→</div>
+    <div class="step"><div class="n">Step 2</div><div class="t">Search</div><div class="d">find nearest stored vectors</div></div>
+    <div class="arrow">→</div>
+    <div class="step"><div class="n">Step 3</div><div class="t">Return matches</div><div class="d">which docs + which passages</div></div>
+  </div>
+  <div class="callout blue">
+    <strong>Result =</strong> a short list of matches: which past document this thesis resembles,
+    the exact matching passages (side by side), and a similarity score for each.
+  </div>
+
+  <!-- 5 -->
+  <h2 id="chunk">5 · What “chunk” and “embed” mean</h2>
+  <h3>Chunk = cut the thesis into small pieces</h3>
+  <p>A whole thesis is too big to compare as one blob. So it’s cut into <strong>chunks of ~3 sentences</strong>.
+  This lets the system point to the <em>exact paragraph</em> that matches, not just say “60% similar overall”.</p>
+
+  <h3>Embed = turn a chunk into a “meaning coordinate”</h3>
+  <p>The AI model reads one chunk and outputs a <strong>vector</strong> — a list of 384 numbers.
+  Think of it as a GPS location on a “map of meaning”:</p>
+  <div class="card center">
+    <span class="rtl">«رسانه‌های اجتماعی نقش بزرگی در زندگی جوانان دارند»</span>
+    &nbsp; → &nbsp; <span class="pill">[ 0.02, −0.15, 0.33, … 384 numbers … ]</span>
+  </div>
+  <p>Sentences with similar meaning land close together on this map — <em>even in different words or languages</em>.
+  That’s the whole trick behind catching paraphrase.</p>
+
+  <!-- 6 -->
+  <h2 id="db">6 · What’s stored in the database</h2>
+  <p>One thesis becomes <strong>many rows</strong> — one row per chunk — all sharing the same <code>doc_id</code>:</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>doc_id</th><th>chunk_index</th><th>text (the chunk)</th><th>char_start</th><th>char_end</th><th>embedding</th></tr></thead>
+    <tbody>
+      <tr><td>7</td><td>0</td><td class="rtl">اولین سه جمله…</td><td>0</td><td>240</td><td>[384 numbers]</td></tr>
+      <tr><td>7</td><td>1</td><td class="rtl">سه جمله بعدی…</td><td>240</td><td>505</td><td>[384 numbers]</td></tr>
+      <tr><td>7</td><td>2</td><td class="rtl">…</td><td>505</td><td>760</td><td>[384 numbers]</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="muted">A 10,000‑word thesis ≈ 125–250 chunks ≈ that many rows. The <code>char_start/end</code> let the
+  report highlight the exact passage in the original text. This uses <strong>pgvector</strong>, an extension that
+  lets Postgres store and search vectors.</p>
+
+  <!-- 7 -->
+  <h2 id="match">7 · How a match is found (and what “threshold” means)</h2>
+  <p>For each chunk of the thesis being checked, the database finds the <strong>closest stored chunks</strong>
+  (nearest points on the meaning‑map) and gives each a <strong>similarity score</strong> from 0 to 1.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Comparison</th><th>Score</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>Identical passage</td><td>1.00</td><td>exact same</td></tr>
+      <tr><td>Reworded (paraphrase)</td><td>0.85 – 0.91</td><td>same idea, different words ✅ caught</td></tr>
+      <tr><td>Just same topic</td><td>~0.60</td><td>loosely related</td></tr>
+      <tr><td>Unrelated</td><td>~ −0.11</td><td>nothing in common</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="callout">
+    <strong>Threshold</strong> is the cut‑off score to count as a match.
+    A score <strong>above</strong> the threshold is reported; below it is ignored.
+    <br>Higher threshold = stricter (only very close). Lower = looser (more matches, more false alarms).
+    <br>Default is <strong>0.85</strong> — high enough to skip unrelated text, low enough to catch real rewording.
+  </div>
+  <div class="callout green">
+    <strong>Machine surfaces, human decides.</strong> The service never rejects a thesis — it shows the reviewer
+    the matches and scores, and a person makes the call.
+  </div>
+
+  <!-- 8 -->
+  <h2 id="api">8 · The endpoints</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Method + path</th><th>What it does</th><th>Send</th><th>Get back</th></tr></thead>
+    <tbody>
+      <tr><td><code>GET /health</code></td><td>Status check</td><td>—</td><td>model, dimension, #docs</td></tr>
+      <tr><td><code>POST /v1/documents</code></td><td>Add a thesis to the library</td><td><code>{id, text}</code></td><td><code>{id, chunks_indexed}</code></td></tr>
+      <tr><td><code>GET /v1/documents</code></td><td>List indexed documents</td><td>—</td><td>list of docs</td></tr>
+      <tr><td><code>DELETE /v1/documents/{id}</code></td><td>Remove a document</td><td>—</td><td><code>{id, deleted}</code></td></tr>
+      <tr><td><code>POST /v1/check</code></td><td>Find paraphrase matches</td><td><code>{text, threshold?}</code></td><td>list of matches</td></tr>
+      <tr><td><code>GET /view</code></td><td>The browser dashboard</td><td>—</td><td>HTML page</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="muted">Interactive API docs are always at <code>/docs</code> when the server is running.</p>
+
+  <!-- 9 -->
+  <h2 id="dash">9 · The dashboard</h2>
+  <p>Open <code>http://127.0.0.1:8000/view</code> in a browser. One page where you can:</p>
+  <ul>
+    <li><strong>Add a document</strong> — paste text + an id, it’s indexed into Neon.</li>
+    <li><strong>Check a thesis</strong> — paste text + a threshold, see matches side by side.</li>
+    <li><strong>See the list</strong> of everything currently indexed.</li>
+  </ul>
+  <p class="muted">It’s just a friendly front‑end over the same endpoints NestJS uses.</p>
+
+  <!-- 10 -->
+  <h2 id="knobs">10 · Settings you can tune</h2>
+  <p>All in the <code>backend/.env</code> file:</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Setting</th><th>Now</th><th>What it changes</th></tr></thead>
+    <tbody>
+      <tr><td><code>MODEL_NAME</code></td><td>MiniLM (384‑dim)</td><td>The AI model. mpnet (768‑dim) = higher quality, heavier.</td></tr>
+      <tr><td><code>DEFAULT_THRESHOLD</code></td><td>0.85</td><td>Default match cut‑off.</td></tr>
+      <tr><td><code>CHUNK_SENTENCES</code></td><td>3</td><td>Sentences per chunk. Lower = finer, more granular matches.</td></tr>
+      <tr><td><code>EMBEDDER_BACKEND</code></td><td>sentence‑transformers</td><td><code>fake</code> = no model (for wiring tests).</td></tr>
+      <tr><td><code>STORE_BACKEND</code></td><td>pgvector</td><td><code>memory</code> = no database (temporary).</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="callout blue">
+    Changing the model also changes the vector size, so you must reset the table
+    (<code>scripts/reset_index.py</code>) and re‑index. See <code>backend/PROGRESS.md</code>.
+  </div>
+
+  <p class="muted" style="margin-top:40px;text-align:center;">
+    Full technical contract: <code>plan/nestjs-integration-guide.md</code> · Progress log: <code>backend/PROGRESS.md</code>
+  </p>
+
+</div>
+</body>
+</html>
